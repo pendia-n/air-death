@@ -1,6 +1,6 @@
 import { findPath } from "./world.js";
 import { getCell, THEMES } from "./raycast-world.js";
-import { INPUT, newSimulation, nearestInteraction, STEP_SECONDS } from "./simulation.js";
+import { INPUT, newSimulation, nearestInteraction, stepSimulation, STEP_SECONDS } from "./simulation.js";
 import { Raycaster, describeView } from "./raycast.js";
 
 const $ = (selector) => document.querySelector(selector);
