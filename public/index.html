@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#07191b" />
+    <meta name="description" content="A first-person procedural recovery run through a station that keeps rebuilding itself." />
+    <title>AIR DEATH — The Station That Rebuilds Itself</title>
+    <link rel="canonical" href="https://air-death.balagan.live/" />
+    <link rel="stylesheet" href="/game.css" />
+  </head>
+  <body>
+    <div class="site-shell">
+      <header class="masthead">
+        <a class="brand" href="/" aria-label="Air Death home">
+          <span class="brand-copy"><strong>AIR DEATH</strong><small>EXTRAVEHICULAR RECOVERY / SUIT 01</small></span>
+        </a>
+        <div class="masthead-right">
+          <a id="head-wallet" href="https://balagan.live/wallet" hidden>Wallet</a><a href="https://balagan.live/" class="back-to-hub">Balagan ↗</a>
+          <div class="seed-chip"><span class="eyebrow">STATION SEED</span><code id="seed-code">—</code></div>
+          <button class="button quiet" id="share-seed" type="button" title="Copy a link to this station">Share station</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="play-column" aria-label="First-person game view">
+          <div class="instrument-strip">
+            <div class="strip-title"><span class="live-dot" id="live-dot"></span><span id="run-state">NO CARRIER</span></div>
+            <div class="strip-coordinates"><span>HABITABLE SPACES</span><strong id="sector-readout">—</strong><span class="divider">/</span><span>MISSION TIME</span><strong id="clock-readout">00:00</strong></div>
+            <div class="strip-actions"><button class="button compact" id="fullscreen-button" type="button" aria-label="Toggle fullscreen">⛶</button><button class="button compact" id="pause-button" type="button" disabled>Pause <kbd>P</kbd></button></div>
+          </div>
+
+          <div class="canvas-shell" id="canvas-shell">
+            <canvas id="station" aria-label="First-person view inside a procedurally generated space station. Swipe to look on touch screens; use the on-screen direction pad to move and the E button to interact." tabindex="0"></canvas>
+            <div class="film-grain" aria-hidden="true"></div>
+            <div class="canvas-corner top-left"><span class="corner-bracket"></span><span id="view-label">HELMET CAMERA / PASSIVE</span></div>
+            <div class="canvas-corner top-right"><span>O₂</span><strong id="oxygen-number">100%</strong><div class="oxygen-mini-track"><i id="oxygen-meter"></i></div></div>
+            <div class="canvas-corner bottom-left"><span id="room-name">ENTRY AIRLOCK</span></div>
+            <div class="canvas-corner bottom-right"><span class="signal-bars" id="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="signal-text">SIGNAL WEAK</span></div>
+            <div class="navigation-banner" id="navigation-banner" aria-live="polite"><span aria-hidden="true">⌖</span><span id="navigation-text">ROUTE TO REACTOR CONTROL</span></div>
+            <div class="bearing"><b id="bearing-arrow" aria-hidden="true">↑</b><span id="bearing-line">AHEAD</span></div>
+            <canvas id="radar-map" aria-hidden="true"></canvas>
+            <div id="air-warning" role="status" hidden></div>
+            <div class="interact-prompt" id="interact-prompt" hidden><kbd>E</kbd><span id="prompt-text">INTERACT</span></div>
+            <div class="look-hint" id="look-hint">CLICK VIEW TO GRAB MOUSE</div>
+            <div class="touch-controls" id="touch-controls" aria-label="Touch game controls">
+              <div class="touch-pad" aria-label="Movement">
+                <button type="button" class="touch-key touch-up" data-touch-key="w" aria-label="Walk forward">▲</button>
+                <button type="button" class="touch-key touch-left" data-touch-key="a" aria-label="Strafe left">◀</button>
+                <button type="button" class="touch-key touch-down" data-touch-key="s" aria-label="Walk backward">▼</button>
+                <button type="button" class="touch-key touch-right" data-touch-key="d" aria-label="Strafe right">▶</button>
+              </div>
+              <div class="touch-actions">
+                <button type="button" id="touch-interact" aria-label="Interact">E <small>USE</small></button>
+                <button type="button" id="touch-scanner" aria-label="Toggle scanner">M <small>SCAN</small></button>
+              </div>
+            </div>
+            <div class="screen-overlay" id="screen-overlay" aria-live="polite">
+              <div class="overlay-card">
+                <div class="overlay-index"><span>INCOMING TRANSMISSION / CHANNEL 00</span><span class="small-dot"></span></div>
+                <p class="kicker">DEEP FIELD RECOVERY / UNSCHEDULED ENTRY</p>
+                <h1 id="overlay-title">Air <em>Death</em></h1>
+                <p class="overlay-copy" id="overlay-copy">Follow the gold scanner route (M / SCAN) to REACTOR CONTROL. Move with the arrows; swipe to look. Press E / USE when the console prompt appears.</p>
+                <div class="briefing-grid"><div><span>FIRST OBJECTIVE</span><strong>Follow the gold route to reactor control.</strong></div><div><span>CONTROLS</span><strong>WASD / touch arrows · swipe / mouse · E / USE</strong></div></div>
+                <button class="button primary" id="overlay-action" type="button"><span>Enter the station</span><b aria-hidden="true">↗</b></button>
+                <div class="round-utilities">
+                  <button class="text-button" id="new-seed" type="button">New station <span aria-hidden="true">↻</span></button>
+                  <a id="member-action" href="/auth/start">Sign in to earn</a>
+                </div>
+                <p id="reward-progress">Free to play · 5 tokens per 5 consecutive clears</p>
+                <p id="result-credit" role="status"></p>
+                <button class="text-button" id="retry-credit" type="button" hidden>Retry wallet check</button>
+              </div>
+            </div>
+          </div>
+          <div class="play-footer">
+            <div class="control-hint"><kbd>W</kbd><kbd>S</kbd><span>WALK</span></div>
+            <div class="control-hint"><kbd>A</kbd><kbd>D</kbd><span>STRAFE</span></div>
+            <div class="control-hint"><kbd>←</kbd><kbd>→</kbd><span>TURN</span></div>
+            <div class="control-hint"><kbd>E</kbd><span>INTERACT</span></div>
+            <div class="control-hint"><kbd>M</kbd><span>SCANNER</span></div>
+            <span class="footer-note" id="shift-status">STATIC ROUTING / FIRST SHIFT PENDING</span>
+          </div>
+        </section>
+
+        <aside class="systems-column" aria-label="Recovery instruments">
+          <section class="panel objective-panel">
+            <div class="panel-heading"><span>01 / RECOVERY DIRECTIVE</span><span class="tiny-mark">◈</span></div>
+            <h2>Get the message out.</h2>
+            <p>Restore the station's power, recover what the crew left behind, then transmit from the signal chamber.</p>
+            <ol class="objective-list" id="objective-list">
+              <li data-objective="reactor"><span class="check"></span><span>Wake the reactor</span><small>01</small></li>
+              <li data-objective="relay"><span class="check"></span><span>Route the signal relay</span><small>02</small></li>
+              <li data-objective="fragments"><span class="check"></span><span>Recover signal fragments</span><small id="fragment-count">0 / 3</small></li>
+              <li data-objective="core"><span class="check"></span><span>Transmit from the core</span><small>04</small></li>
+            </ol>
+          </section>
+
+          <section class="panel meters-panel">
+            <div class="panel-heading"><span>02 / SUIT &amp; STATION</span><span class="panel-live">TELEMETRY</span></div>
+            <div class="meter-row"><div class="meter-label"><span>OXYGEN RESERVE</span><strong id="oxygen-copy">STABLE</strong></div><div class="meter-track"><i id="oxygen-meter-panel"></i></div></div>
+            <div class="meter-row"><div class="meter-label"><span>REACTOR BUS</span><strong id="power-state">OFFLINE</strong></div><div class="system-track"><i id="power-light"></i><span id="power-caption">RESTORE AT REACTOR CONTROL</span></div></div>
+            <div class="meter-row"><div class="meter-label"><span>COMMS RELAY</span><strong id="relay-state">UNROUTED</strong></div><div class="system-track"><i id="relay-light"></i><span id="relay-caption">FOLLOW THE SIGNAL TRACE</span></div></div>
+            <div class="meter-row"><div class="meter-label"><span>SPATIAL SHIFT</span><strong id="shift-count">NONE</strong></div><div class="system-track"><i id="shift-light"></i><span id="shift-caption">FIRST WINDOW / 00:30</span></div></div>
+          </section>
+
+          <section class="panel chart-panel" id="scanner-panel">
+            <button class="panel-heading scanner-heading" id="scanner-toggle" type="button" aria-label="Toggle scanner display" aria-expanded="false"><span>03 / ROUTE SCANNER</span><span class="map-legend"><i></i><span id="scanner-target">TO REACTOR</span></span></button>
+            <canvas id="mini-map" aria-label="Scanner schematic showing nearby generated rooms"></canvas>
+            <div class="chart-footer"><span id="map-count">1 / 23 ROOMS</span><span id="scanner-instruction">M / EXPAND ROUTE</span></div>
+          </section>
+
+          <section class="panel log-panel">
+            <div class="panel-heading"><span>04 / RECOVERED VOICE</span><span class="panel-live" id="log-count">0 / 3</span></div>
+            <div class="log-entries" id="log-entries"><p class="empty-log">No recovered fragments. Listen to the rooms.</p></div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="page-footer"><span>AIR DEATH <i>—</i> EVERY STATION IS GENERATED FROM ITS SEED</span><span id="world-note">9 ENVIRONMENTS / PROCEDURAL MATERIALS / NO TWO RUNS ALIKE</span></footer>
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+    <noscript>This game needs JavaScript to generate and play a station.</noscript>
+    <script type="module" src="/js/game.js"></script>
+  </body>
+</html>

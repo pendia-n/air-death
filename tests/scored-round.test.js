@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { INPUT, MAX_RUN_TICKS, newSimulation, nearestInteraction, replayRound, stepSimulation, cloudDrain } from "../public/js/simulation.js";
+import { AirStreak } from "../src/worker/streak.js";
+
+function nextCell(world, x, y, goalX, goalY) {
+  const start = Math.floor(x) + Math.floor(y) * world.width;
+  const goal = Math.floor(goalX) + Math.floor(goalY) * world.width;
+  if (start === goal) return [goalX, goalY];
+  const previous = new Int32Array(world.cells.length).fill(-1);
+  const queue = [start];
+  previous[start] = start;
+  for (let index = 0; index < queue.length && previous[goal] === -1; index++) {
+    const current = queue[index];
+    for (const next of [current + 1, current - 1, current + world.width, current - world.width]) {
+      if (world.cells[next] === 0 && previous[next] === -1) {
+        previous[next] = current;
+        queue.push(next);
+      }
+    }
+  }
+  assert.notEqual(previous[goal], -1, "required equipment remains reachable");
+  let waypoint = goal;
+  while (previous[waypoint] !== start) waypoint = previous[waypoint];
+  return [waypoint % world.width + .5, Math.floor(waypoint / world.width) + .5];
+}
+
+function clear(seed) {
+  const game = newSimulation(seed);
+  game.mode = "playing";
+  const trace = [];
+  let waypoint, navigationWorld, navigationTarget;
+  for (let i = 0; game.mode === "playing" && i < MAX_RUN_TICKS; i++) {
+    const { station, world, camera } = game;
+    const targetKey = !game.powerRestored ? station.generatorKey : !game.commsRouted ? station.relayKey
+      : station.fragmentKeys.find(key => !game.recovered.has(key)) ?? station.coreKey;
+    const item = world.interactives.find(obj => obj.roomKey === targetKey && obj.role !== "life-support");
+    assert.ok(item);
+    if (navigationWorld !== world || navigationTarget !== targetKey || !waypoint
+        || Math.hypot(waypoint[0] - camera.x, waypoint[1] - camera.y) < .086) {
+      waypoint = nextCell(world, camera.x, camera.y, item.x, item.y);
+      navigationWorld = world;
+      navigationTarget = targetKey;
+    }
+    let turn = Math.atan2(waypoint[1] - camera.y, waypoint[0] - camera.x) - camera.angle;
+    if (Math.hypot(item.x - camera.x, item.y - camera.y) < 1.12) {
+      turn = Math.atan2(item.y - camera.y, item.x - camera.x) - camera.angle;
+    }
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const delta = Math.max(-600, Math.min(600, Math.round(turn / .001)));
+    const input = nearestInteraction(game)?.id === item.id ? INPUT.use : Math.abs(turn) < .16 ? INPUT.forward : 0;
+    stepSimulation(game, input, delta);
+    const previous = trace[trace.length - 1];
+    if (!(input & INPUT.use) && previous?.[1] === input && previous[2] === delta) previous[0]++;
+    else trace.push([1, input, delta]);
+  }
+  assert.equal(game.mode, "won", "fixed-step mission solver can reach all required objectives alive");
+  return trace;
+}
+
+test("station clear replays from movement and interaction, and its clouds drain progressively", () => {
+  const game = newSimulation("air-death-test");
+  assert.equal(game.clouds.length, 12);
+  const cloud = game.clouds[0];
+  const center = cloudDrain([cloud], cloud.x, cloud.y);
+  const rim = cloudDrain([cloud], cloud.x + cloud.radius * .65, cloud.y);
+  assert.ok(center > rim && rim > 0);
+  assert.equal(cloudDrain([cloud], cloud.x + cloud.radius * 1.1, cloud.y), 0);
+  const trace = clear(game.seed);
+  assert.equal(replayRound(game.seed, trace, MAX_RUN_TICKS).mode, "won");
+  assert.equal(replayRound(game.seed, trace.slice(0, -1), MAX_RUN_TICKS).valid, false);
+  assert.equal(replayRound(game.seed, trace, 1).valid, false);
+});
+
+test("the fifth clear credits its exact round once and a lost round resets the count", async () => {
+  const seed = "air-death-test";
+  const inputs = clear(seed);
+  const store = new Map();
+  const tx = {
+    async get(key) { return structuredClone(store.get(key)); },
+    async put(key, value) { store.set(key, structuredClone(value)); },
+  };
+  const uniqueAwards = new Set();
+  const actor = new AirStreak({ storage: { ...tx, transaction: async callback => callback(tx) } }, {
+    BALAGAN_WALLET: { fetch: async (_, request) => {
+      const award = JSON.parse(request.body);
+      assert.equal(award.game, "air-death");
+      assert.equal(award.userId, "player");
+      assert.equal(award.milestone, 1);
+      uniqueAwards.add(award.runId);
+      return Response.json({ balance: 5 });
+    } },
+  });
+  const send = (path, body) => actor.fetch(new Request("https://game.test" + path, {
+    method: "POST", headers: { "X-Air-Player": "player" }, body: JSON.stringify(body),
+  }));
+  const prime = async id => {
+    const data = await tx.get("streak") ?? { wins: 0, result: null };
+    data.active = { id, seed, startedAt: Date.now() - 900_000 };
+    await tx.put("streak", data);
+  };
+  for (let index = 1; index <= 6; index++) {
+    const id = "clear-" + index;
+    await prime(id);
+    const result = await (await send("/finish", { id, trace: inputs })).json();
+    assert.equal(result.streak, index % 5);
+    assert.equal(result.awarded, index === 5);
+    if (index === 5) assert.equal((await (await send("/finish", { id, trace: inputs })).json()).awarded, true);
+  }
+  assert.deepEqual([...uniqueAwards], ["clear-5"]);
+  await prime("expired-oxygen");
+  const failed = await (await send("/finish", { id: "expired-oxygen", trace: [[12_000, 0, 0]] })).json();
+  assert.equal(failed.won, false);
+  assert.equal(failed.streak, 0);
+});
