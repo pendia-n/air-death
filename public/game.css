@@ -306,3 +306,5 @@ body { min-width: 0; }
   .overlay-card { padding-block: 8px; }
   .overlay-index, .kicker, .briefing-grid { display: none; }
 }
+
+.project-logo { object-fit:contain; border-radius:7px; flex:none; }

@@ -81,7 +81,7 @@ test("the fifth clear credits its exact round once and a lost round resets the c
     async put(key, value) { store.set(key, structuredClone(value)); },
   };
   const uniqueAwards = new Set();
-  const actor = new AirStreak({ storage: { ...tx, transaction: async callback => callback(tx) } }, {
+  const actor = new AirStreak({ blockConcurrencyWhile: callback => callback(), storage: { ...tx, transaction: async callback => callback(tx) } }, {
     BALAGAN_WALLET: { fetch: async (_, request) => {
       const award = JSON.parse(request.body);
       assert.equal(award.game, "air-death");
@@ -145,7 +145,7 @@ test("scored start fixes difficulty in server state and resumes the same round",
     get: async () => structuredClone(data),
     put: async (_, value) => { data = structuredClone(value); },
   };
-  const actor = new AirStreak({ storage: { ...tx, transaction: callback => callback(tx) } }, {});
+  const actor = new AirStreak({ blockConcurrencyWhile: callback => callback(), storage: { ...tx, transaction: callback => callback(tx) } }, {});
   const clientId = crypto.randomUUID();
   const start = rules => actor.fetch(new Request("https://game.test/start", {
     method: "POST", headers: { "X-Air-Player": "player" },
@@ -156,4 +156,29 @@ test("scored start fixes difficulty in server state and resumes the same round",
   assert.equal(round.difficulty, 4);
   assert.equal(data.active.difficulty, 4);
   assert.deepEqual(await (await start(RULES_VERSION)).json(), round);
+});
+
+test("idle or lingering after a win expires the streak and charges only a confirmed re-entry", async()=>{
+  for (const phase of ["active","between"]) {
+    let data={wins:2,betweenAt:phase==="between"?Date.now()-121_000:null,active:phase==="active"?{id:crypto.randomUUID(),lastActive:Date.now()-121_000}:null,result:null};
+    const charges=[];
+    const tx={get:async()=>structuredClone(data),put:async(_,value)=>{data=structuredClone(value);}};
+    const actor=new AirStreak({blockConcurrencyWhile:cb=>cb(),storage:{...tx,transaction:cb=>cb(tx)}},{
+      BALAGAN_WALLET:{fetch:async(url,request)=>{
+        assert.match(url,/\/entry$/);
+        charges.push(JSON.parse(request.body).runId);
+        return Response.json({balance:20,cost:5});
+      }}
+    });
+    const send=(path,body)=>actor.fetch(new Request("https://game.test"+path,{method:body?"POST":"GET",headers:{"X-Air-Player":"player"},body:body&&JSON.stringify(body)}));
+    assert.deepEqual(await (await send("/status")).json(),{streak:0,feeDue:true});
+    const input={clientId:crypto.randomUUID(),rules:RULES_VERSION};
+    assert.equal((await send("/start",input)).status,402);
+    assert.equal(charges.length,0);
+    const accepted=await (await send("/start",{...input,confirmFee:true})).json();
+    assert.equal(accepted.streak,0);
+    assert.deepEqual(charges,[accepted.id]);
+    assert.deepEqual(await (await send("/start",{...input,confirmFee:true})).json(),accepted);
+    assert.equal(charges.length,1);
+  }
 });

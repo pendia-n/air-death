@@ -1,6 +1,6 @@
 import { findPath } from "./world.js";
 import { getCell, THEMES } from "./raycast-world.js";
-import { INPUT, newSimulation, nearestInteraction, stepSimulation, STEP_SECONDS, RULES_VERSION } from "./simulation.js?v=2";
+import { INPUT, newSimulation, nearestInteraction, stepSimulation, STEP_SECONDS, RULES_VERSION } from "./simulation.js?v=3";
 import { Raycaster, describeView } from "./raycast.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -46,6 +46,9 @@ let session = null;
 let memberReady = Promise.resolve();
 let preparing = false;
 let practiceWins = 0;
+let lastActivity = 0;
+let lastBeat = 0;
+let idleTimeout = false;
 let trace = [];
 let previousCamera;
 let chosenSeed = new URLSearchParams(location.search).get("seed");
@@ -56,8 +59,9 @@ async function api(path, body) {
     cache: "no-store",
     ...(body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}),
   });
-  if (!response.ok) throw new Error("Connection unavailable");
-  return response.json();
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || "Connection unavailable"), data, { status: response.status });
+  return data;
 }
 
 function showMember() {
@@ -66,7 +70,10 @@ function showMember() {
   $("#member-action").hidden = signedIn;
   $("#head-wallet").hidden = !signedIn;
   if (chosenSeed) text.textContent = "Shared station · practice run";
-  else if (signedIn) text.textContent = `${session.streak} / 5 consecutive clears`;
+  else if (signedIn && session.feeDue) {
+    text.textContent = "Timed out · 5 tokens to re-enter";
+    if (game?.mode === "briefing") overlayAction.textContent = "Re-enter · 5 tokens";
+  } else if (signedIn) text.textContent = `${session.streak} / 5 consecutive clears`;
   else if (practiceWins % 5) text.textContent = `Practice streak · ${practiceWins % 5} / 5 clears`;
   else text.textContent = "Free to play · 5 tokens per 5 consecutive clears";
 }
@@ -90,13 +97,14 @@ async function settleRound(current, runTrace) {
   $("#result-credit").textContent = "Checking round and wallet…";
   try {
     const result = await api("round/finish", { id: current.roundId, trace: runTrace });
-    if (session) session.streak = result.streak;
+    if (session) { session.streak = result.streak; session.feeDue = false; }
     showMember();
     if (game !== current) return;
     $("#result-credit").textContent = result.awarded ? "+5 Balagan tokens · five rounds cleared"
       : result.won ? `${result.streak} / 5 consecutive clears` : "Streak reset · 0 / 5 consecutive clears";
-  } catch {
+  } catch (error) {
     if (game !== current) return;
+    if (session && error.feeDue) { session.streak = 0; session.feeDue = true; showMember(); }
     settlementError = () => settleRound(current, runTrace);
     $("#result-credit").textContent = "Wallet check interrupted.";
     $("#retry-credit").hidden = false;
@@ -121,6 +129,7 @@ function setWorld(seed, announce = false, difficulty = 1) {
   lookTurn = 0;
   lookPitch = 0;
   trace = [];
+  idleTimeout = false;
   interactNext = false;
   settlementError = null;
   $("#retry-credit").hidden = true;
@@ -169,15 +178,18 @@ async function startRun() {
     await memberReady;
     if (session?.member && !chosenSeed) {
       source.attemptId ??= crypto.randomUUID();
-      const round = await api("round/start", { clientId: source.attemptId, rules: RULES_VERSION });
+      const round = await api("round/start", { clientId: source.attemptId, rules: RULES_VERSION, confirmFee: Boolean(session.feeDue) });
       if (game !== source) return;
       setWorld(round.seed, false, round.difficulty);
       game.roundId = round.id;
       session.streak = round.streak;
+      session.feeDue = false;
       showMember();
     } else if (!chosenSeed && practiceWins % 5) {
       setWorld(source.seed, false, practiceWins % 5 + 1);
     }
+    lastActivity = Date.now();
+    lastBeat = lastActivity;
     game.mode = "playing";
     overlay.hidden = true;
     $("#pause-button").disabled = false;
@@ -188,8 +200,13 @@ async function startRun() {
     showToast(game.difficulty >= 4 ? `STATION ${game.difficulty} / TRACKING CLOUD POSSIBLE`
       : game.difficulty === 3 ? "STATION 3 / CLOUDS SWEEP JUNCTIONS" : "FOLLOW GOLD ROUTE TO REACTOR");
     updateHud(true);
-  } catch {
-    showToast("Could not start a scored round. Try again.");
+  } catch (error) {
+    if (session && error.feeDue) {
+      session.feeDue = true;
+      session.streak = 0;
+      showMember();
+    }
+    showToast(error.status === 402 && error.feeDue ? error.message : "Could not start a scored round. Try again.");
   } finally {
     overlayAction.disabled = false;
     $("#new-seed").disabled = false;
@@ -215,6 +232,7 @@ function pauseRun() {
 }
 
 function resumeRun() {
+  if (lastActivity && Date.now() - lastActivity >= 120_000) { expireRun(); return; }
   if (game.mode !== "paused") return;
   game.mode = "playing";
   $("#canvas-shell").dataset.playing = "true";
@@ -223,6 +241,20 @@ function resumeRun() {
   $("#run-state").textContent = "SECTOR LIVE";
   $("#live-dot").classList.add("live");
   $("#view-label").textContent = "HELMET CAMERA / LIVE";
+}
+
+function expireRun() {
+  if (idleTimeout || !["paused","playing"].includes(game.mode)) return;
+  idleTimeout = true;
+  lastActivity = 0;
+  if (game.roundId && session) {
+    session.feeDue = true;
+    session.streak = 0;
+  }
+  practiceWins = 0;
+  endRun(false);
+  overlayTitle.textContent = "Station timed out.";
+  overlayCopy.textContent = game.roundId ? "Two minutes of inactivity reset your streak. Your next scored station costs 5 tokens." : "Two minutes of inactivity reset your practice streak.";
 }
 
 function endRun(won) {
@@ -249,7 +281,7 @@ function endRun(won) {
   $("#new-seed").hidden = true;
   overlay.hidden = false;
   updateHud(true);
-  if (game.roundId) {
+  if (game.roundId && !idleTimeout) {
     void settleRound(game, trace);
   } else if (!chosenSeed && !session?.member) {
     practiceWins = won ? practiceWins + 1 : 0;
@@ -509,6 +541,7 @@ function onKeyDown(event) {
 }
 
 function frame(now) {
+  if (lastActivity && Date.now() - lastActivity >= 120_000) expireRun();
   const dt = Math.min(.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   if (game.mode === "playing") {
@@ -528,6 +561,16 @@ function frame(now) {
       if (game.roundId) recordInput(input, turn);
       const event = stepSimulation(game, input, turn);
       renderWorld = game.world;
+      const moved = Math.hypot(game.camera.x - previousCamera.x, game.camera.y - previousCamera.y) > .005;
+      if (moved || (input & INPUT.use)) {
+        lastActivity = Date.now();
+        if (game.roundId && lastActivity - lastBeat >= 12_000) {
+          lastBeat = lastActivity;
+          void api("round/activity", {id:game.roundId}).catch(error => {
+            if (error.status === 409 && error.feeDue) expireRun();
+          });
+        }
+      }
       if (event?.fragment !== undefined) addLog(FRAGMENTS[event.fragment % FRAGMENTS.length]);
       if (event?.message) showToast(event.message);
       if (game.mode === "won" || game.mode === "lost") endRun(game.mode === "won");

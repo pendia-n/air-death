@@ -1,7 +1,7 @@
 import { createStation, mulberry32 } from "./world.js";
 import { createRenderWorld, getCell, isFloor, isWorldConnected, ROOM_H, ROOM_W } from "./raycast-world.js";
 
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 export const STEP_HZ = 30;
 export const STEP_SECONDS = 1 / STEP_HZ;
 export const MAX_RUN_TICKS = 24_000;

@@ -53,7 +53,7 @@ async function fetch(request, env) {
     return json({ seed: crypto.getRandomValues(new Uint32Array(1))[0].toString(10) });
   }
   const route = { "/api/member": ["GET", "/status"],
-    "/api/round/start": ["POST", "/start"], "/api/round/finish": ["POST", "/finish"] }[url.pathname];
+    "/api/round/start": ["POST", "/start"], "/api/round/activity": ["POST", "/activity"], "/api/round/finish": ["POST", "/finish"] }[url.pathname];
   if (!route) {
     if (url.pathname.startsWith("/api/")) return json({ error: "Unknown route" }, 404);
     return env.ASSETS.fetch(request);
