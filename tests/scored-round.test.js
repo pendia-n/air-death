@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { INPUT, MAX_RUN_TICKS, newSimulation, nearestInteraction, replayRound, stepSimulation, cloudDrain } from "../public/js/simulation.js";
+import { INPUT, MAX_RUN_TICKS, newSimulation, nearestInteraction, replayRound, stepSimulation, cloudDrain, RULES_VERSION } from "../public/js/simulation.js";
 import { AirStreak } from "../src/worker/streak.js";
 
 function nextCell(world, x, y, goalX, goalY) {
@@ -25,8 +25,8 @@ function nextCell(world, x, y, goalX, goalY) {
   return [waypoint % world.width + .5, Math.floor(waypoint / world.width) + .5];
 }
 
-function clear(seed) {
-  const game = newSimulation(seed);
+function clear(seed, difficulty = 1) {
+  const game = newSimulation(seed, difficulty);
   game.mode = "playing";
   const trace = [];
   let waypoint, navigationWorld, navigationTarget;
@@ -112,4 +112,48 @@ test("the fifth clear credits its exact round once and a lost round resets the c
   const failed = await (await send("/finish", { id: "expired-oxygen", trace: [[12_000, 0, 0]] })).json();
   assert.equal(failed.won, false);
   assert.equal(failed.streak, 0);
+});
+
+test("round three sweeps junctions and later rounds have one escapable chase", () => {
+  const opening = newSimulation("air-death-test", 2);
+  const third = newSimulation("air-death-test", 3);
+  const fourth = newSimulation("air-death-test", 4);
+  assert.equal(opening.clouds.filter(cloud => cloud.axis).length, 0);
+  assert.ok(third.clouds.filter(cloud => cloud.axis).length >= 3);
+  assert.equal(third.clouds.filter(cloud => cloud.pursuit).length, 0);
+  const chase = fourth.clouds.filter(cloud => cloud.pursuit);
+  assert.equal(chase.length, 1);
+  const cloud = chase[0];
+  fourth.camera.x = cloud.x + .15;
+  fourth.camera.y = cloud.y;
+  fourth.mode = "playing";
+  stepSimulation(fourth);
+  assert.equal(cloud.following, false, "chase starts after power returns");
+  fourth.powerRestored = true;
+  stepSimulation(fourth);
+  assert.equal(cloud.following, true);
+  for (let tick = 0; tick < 8 * 30; tick++) stepSimulation(fourth);
+  assert.equal(cloud.following, false, "standing in sight cannot extend the six-second chase");
+  for (const difficulty of [3, 4, 5]) {
+    assert.equal(replayRound(third.seed, clear(third.seed, difficulty), MAX_RUN_TICKS, difficulty).mode, "won");
+  }
+});
+
+test("scored start fixes difficulty in server state and resumes the same round", async () => {
+  let data = { wins: 3, active: null, result: null };
+  const tx = {
+    get: async () => structuredClone(data),
+    put: async (_, value) => { data = structuredClone(value); },
+  };
+  const actor = new AirStreak({ storage: { ...tx, transaction: callback => callback(tx) } }, {});
+  const clientId = crypto.randomUUID();
+  const start = rules => actor.fetch(new Request("https://game.test/start", {
+    method: "POST", headers: { "X-Air-Player": "player" },
+    body: JSON.stringify({ clientId, rules }),
+  }));
+  assert.equal((await start(undefined)).status, 409);
+  const round = await (await start(RULES_VERSION)).json();
+  assert.equal(round.difficulty, 4);
+  assert.equal(data.active.difficulty, 4);
+  assert.deepEqual(await (await start(RULES_VERSION)).json(), round);
 });

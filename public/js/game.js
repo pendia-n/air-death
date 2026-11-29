@@ -1,6 +1,6 @@
 import { findPath } from "./world.js";
 import { getCell, THEMES } from "./raycast-world.js";
-import { INPUT, newSimulation, nearestInteraction, stepSimulation, STEP_SECONDS } from "./simulation.js";
+import { INPUT, newSimulation, nearestInteraction, stepSimulation, STEP_SECONDS, RULES_VERSION } from "./simulation.js?v=2";
 import { Raycaster, describeView } from "./raycast.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -45,6 +45,7 @@ let interactNext = false;
 let session = null;
 let memberReady = Promise.resolve();
 let preparing = false;
+let practiceWins = 0;
 let trace = [];
 let previousCamera;
 let chosenSeed = new URLSearchParams(location.search).get("seed");
@@ -61,15 +62,13 @@ async function api(path, body) {
 
 function showMember() {
   const text = $("#reward-progress");
-  const member = $("#member-action");
-  if (session?.member) {
-    text.textContent = `${session.streak} / 5 consecutive clears`;
-    member.hidden = true;
-    $("#head-wallet").hidden = false;
-  } else {
-    text.textContent = chosenSeed ? "Shared station · practice run" : "Free to play · 5 tokens per 5 consecutive clears";
-    member.hidden = false;
-  }
+  const signedIn = Boolean(session?.member);
+  $("#member-action").hidden = signedIn;
+  $("#head-wallet").hidden = !signedIn;
+  if (chosenSeed) text.textContent = "Shared station · practice run";
+  else if (signedIn) text.textContent = `${session.streak} / 5 consecutive clears`;
+  else if (practiceWins % 5) text.textContent = `Practice streak · ${practiceWins % 5} / 5 clears`;
+  else text.textContent = "Free to play · 5 tokens per 5 consecutive clears";
 }
 
 async function refreshMember() {
@@ -112,9 +111,9 @@ function freshSeed() {
   return String(random[0]);
 }
 
-function setWorld(seed, announce = false) {
+function setWorld(seed, announce = false, difficulty = 1) {
   const safeSeed = String(seed || freshSeed()).trim().slice(0, 48) || freshSeed();
-  game = newSimulation(safeSeed);
+  game = newSimulation(safeSeed, difficulty);
   station = game.station;
   renderWorld = game.world;
   elapsedSteps = 0;
@@ -170,12 +169,14 @@ async function startRun() {
     await memberReady;
     if (session?.member && !chosenSeed) {
       source.attemptId ??= crypto.randomUUID();
-      const round = await api("round/start", { clientId: source.attemptId });
+      const round = await api("round/start", { clientId: source.attemptId, rules: RULES_VERSION });
       if (game !== source) return;
-      setWorld(round.seed);
+      setWorld(round.seed, false, round.difficulty);
       game.roundId = round.id;
       session.streak = round.streak;
       showMember();
+    } else if (!chosenSeed && practiceWins % 5) {
+      setWorld(source.seed, false, practiceWins % 5 + 1);
     }
     game.mode = "playing";
     overlay.hidden = true;
@@ -184,7 +185,8 @@ async function startRun() {
     $("#run-state").textContent = "SECTOR LIVE";
     $("#live-dot").classList.add("live");
     $("#view-label").textContent = "HELMET CAMERA / LIVE";
-    showToast("FOLLOW GOLD ROUTE TO REACTOR");
+    showToast(game.difficulty >= 4 ? `STATION ${game.difficulty} / TRACKING CLOUD POSSIBLE`
+      : game.difficulty === 3 ? "STATION 3 / CLOUDS SWEEP JUNCTIONS" : "FOLLOW GOLD ROUTE TO REACTOR");
     updateHud(true);
   } catch {
     showToast("Could not start a scored round. Try again.");
@@ -247,7 +249,12 @@ function endRun(won) {
   $("#new-seed").hidden = true;
   overlay.hidden = false;
   updateHud(true);
-  if (game.roundId) void settleRound(game, trace);
+  if (game.roundId) {
+    void settleRound(game, trace);
+  } else if (!chosenSeed && !session?.member) {
+    practiceWins = won ? practiceWins + 1 : 0;
+    showMember();
+  }
 }
 
 function activeRoom() {
@@ -342,8 +349,10 @@ function updateHud(force = false) {
   if (target) promptText.textContent = promptFor(target);
   $("#shift-status").textContent = game.shiftStatus;
   const danger = $("#air-warning");
-  danger.hidden = game.exposure <= .015 || game.mode !== "playing";
-  danger.textContent = game.exposure > .75 ? "HEAVY LEAK · LEAVE THE CLOUD" : "AIR LEAK · OXYGEN FALLING";
+  const tracking = game.clouds.some(cloud => cloud.following);
+  danger.hidden = game.mode !== "playing" || (!tracking && game.exposure <= .015);
+  danger.textContent = tracking ? "CLOUD TRACKING YOU · BREAK SIGHT"
+    : game.exposure > .75 ? "HEAVY LEAK · LEAVE THE CLOUD" : "AIR LEAK · OXYGEN FALLING";
   const objective = route.steps > 0 ? renderWorld.rooms[renderWorld.roomIndex.get(route.path[1])]
     : renderWorld.interactives.find(item => item.roomKey === route.key && item.role === route.role);
   if (objective) {
@@ -417,9 +426,10 @@ function drawMap(element) {
   const mapY = y => margin + (y - 1) * (rect.height - 2 * margin) / rowSpan;
   for (const cloud of game.clouds) {
     if (Math.hypot(cloud.x - game.camera.x, cloud.y - game.camera.y) > 15) continue;
-    miniContext.strokeStyle = "#eb989a";
+    miniContext.strokeStyle = cloud.following ? "#ff664f" : "#eb989a";
+    miniContext.lineWidth = cloud.following ? 2 : 1;
     miniContext.beginPath();
-    miniContext.arc(mapX(cloud.x), mapY(cloud.y), element === radar ? 2.3 : 3.5, 0, Math.PI * 2);
+    miniContext.arc(mapX(cloud.x), mapY(cloud.y), (element === radar ? 2.3 : 3.5) + (cloud.following ? 2 : 0), 0, Math.PI * 2);
     miniContext.stroke();
   }
   const pointX = mapX(game.camera.x);
