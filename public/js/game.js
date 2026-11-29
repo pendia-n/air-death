@@ -621,6 +621,7 @@ function init() {
   window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
   setupLook();
   if ("ResizeObserver" in window) new ResizeObserver(() => { drawMap(miniMap); drawMap(radar); }).observe(miniMap);
+  overlayAction.disabled = false;
   requestAnimationFrame(frame);
 }
 
