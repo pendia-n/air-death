@@ -563,7 +563,7 @@ export class Raycaster {
         ctx.font = `${Math.max(8, 9 * dpr)}px monospace`;
         ctx.textAlign = "center";
         ctx.fillStyle = `rgba(164,255,229,${Math.max(.2, 1 - sprite.distance * .09)})`;
-        ctx.fillText("SIGNAL ECHO", screenX, Math.max(16 * dpr, top - 5 * dpr));
+        ctx.fillText(window.balaganText?.("SIGNAL ECHO") ?? "SIGNAL ECHO", screenX, Math.max(16 * dpr, top - 5 * dpr));
         ctx.restore();
       }
     }
