@@ -9,7 +9,7 @@
     <title>AIR DEATH — The Station That Rebuilds Itself</title>
     <link rel="canonical" href="https://air-death.balagan.live/" />
     <link rel="stylesheet" href="/game.css" />
-  </head>
+  <script src="https://balagan.live/locale.js" defer></script></head>
   <body>
     <div class="site-shell">
       <header class="masthead">
@@ -17,9 +17,9 @@
           <img class="project-logo" src="/brand.svg" alt="" width="42" height="42" /><span class="brand-copy"><strong>AIR DEATH</strong><small>EXTRAVEHICULAR RECOVERY / SUIT 01</small></span>
         </a>
         <div class="masthead-right">
-          <a id="head-wallet" href="https://balagan.live/wallet" hidden>Wallet</a><a href="https://balagan.live/" class="back-to-hub">Balagan ↗</a>
+          <a id="head-wallet" href="https://balagan.live/wallet" hidden data-l10n="Wallet">Wallet</a><a href="https://balagan.live/" class="back-to-hub">Balagan ↗</a>
           <div class="seed-chip"><span class="eyebrow">STATION SEED</span><code id="seed-code">—</code></div>
-          <button class="button quiet" id="share-seed" type="button" title="Copy a link to this station">Share station</button>
+          <button class="button quiet" id="share-seed" type="button" title="Copy a link to this station" data-l10n="Share station">Share station</button>
         </div>
       </header>
 
@@ -66,11 +66,11 @@
                 <button class="button primary" id="overlay-action" type="button" disabled><span>Enter the station</span><b aria-hidden="true">↗</b></button>
                 <div class="round-utilities">
                   <button class="text-button" id="new-seed" type="button">New station <span aria-hidden="true">↻</span></button>
-                  <a id="member-action" href="/auth/start">Sign in to earn</a>
+                  <a id="member-action" href="/auth/start" data-l10n="Sign in to earn">Sign in to earn</a>
                 </div>
                 <p id="reward-progress">Free to play · 5 tokens per 5 consecutive clears</p>
                 <p id="result-credit" role="status"></p>
-                <button class="text-button" id="retry-credit" type="button" hidden>Retry wallet check</button>
+                <button class="text-button" id="retry-credit" type="button" hidden data-l10n="Retry wallet check">Retry wallet check</button>
               </div>
             </div>
           </div>
