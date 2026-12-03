@@ -1,6 +1,8 @@
 import { replayRound, STEP_HZ, RULES_VERSION } from "../../public/js/simulation.js";
 
-const initial = () => ({ wins: 0, active: null, result: null });
+export const rewardDayAt = (time = Date.now()) => new Date(time + 175 * 60_000).toISOString().slice(0, 10);
+const DAILY_REWARD_LIMIT = 20;
+const initial = () => ({ wins: 0, active: null, result: null, rewardDay: rewardDayAt(), dailyEarned: 0 });
 const IDLE_MS = 120_000;
 const SESSION_TIME = 2 * 60 * 60 * 1000;
 
@@ -25,7 +27,7 @@ export class AirStreak {
         body: JSON.stringify({ game: "air-death", userId, runId: previous.id, milestone: 1 }),
       });
       if (!payout.ok) return null;
-      await payout.json();
+      payout = await payout.json();
     } catch {
       return null;
     }
@@ -33,7 +35,10 @@ export class AirStreak {
       const current = await tx.get("streak") ?? initial();
       if (current.result?.id !== previous.id) return { ...previous, pending: false, awarded: true };
       current.result.pending = false;
-      current.result.awarded = true;
+      current.result.awarded = (payout.amount ?? 5) > 0;
+      current.result.capped = Boolean(payout.capped || (payout.amount === 0));
+      if (Number.isSafeInteger(payout.dailyEarned)) current.dailyEarned = payout.dailyEarned;
+      current.result.dailyEarned = current.dailyEarned ?? 0;
       await tx.put("streak", current);
       return current.result;
     });
@@ -45,14 +50,25 @@ export class AirStreak {
 
   async expire() {
     const data = await this.state();
+    let changed = false;
+    const rewardDay = rewardDayAt();
+    if (data.rewardDay !== rewardDay) {
+      data.rewardDay = rewardDay;
+      data.dailyEarned = 0;
+      changed = true;
+    } else if (!Number.isSafeInteger(data.dailyEarned)) {
+      data.dailyEarned = 0;
+      changed = true;
+    }
     const since = data.active?.lastActive ?? (data.wins ? data.betweenAt : null);
     if (since != null && Date.now() - since >= IDLE_MS) {
       data.wins = 0;
       data.active = null;
       data.betweenAt = null;
       data.feeDue = true;
-      await this.storage.put("streak", data);
+      changed = true;
     }
+    if (changed) await this.storage.put("streak", data);
     return data;
   }
 
@@ -62,7 +78,7 @@ export class AirStreak {
     if (!userId) return Response.json({ error: "Sign in to Balagan" }, { status: 401 });
     if (action === "/status") {
       const data = await this.expire();
-      return Response.json({ streak: data.wins % 5, feeDue: Boolean(data.feeDue) });
+      return Response.json({ streak: data.wins % 5, feeDue: Boolean(data.feeDue), dailyEarned: data.dailyEarned, dailyLimit: DAILY_REWARD_LIMIT });
     }
     if (action === "/activity") {
       const data = await this.expire();
@@ -138,7 +154,10 @@ export class AirStreak {
       data.wins = won ? data.wins + 1 : 0;
       data.active = null;
       data.betweenAt = Date.now();
-      data.result = { id, won, streak: data.wins % 5, pending: won && data.wins % 5 === 0, awarded: false };
+      const milestone = won && data.wins % 5 === 0;
+      const capped = milestone && (data.dailyEarned ?? 0) >= DAILY_REWARD_LIMIT;
+      data.result = { id, won, streak: data.wins % 5, pending: milestone && !capped, awarded: false,
+        capped, rewardDay: data.rewardDay, dailyEarned: data.dailyEarned ?? 0 };
       await tx.put("streak", data);
       return data.result;
     });

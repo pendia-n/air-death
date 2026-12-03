@@ -64,18 +64,23 @@ async function api(path, body) {
   return data;
 }
 
+const localized = (key, values = {}) => window.balaganText?.(key, values)
+  ?? key.replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
+
 function showMember() {
   const text = $("#reward-progress");
   const signedIn = Boolean(session?.member);
   $("#member-action").hidden = signedIn;
   $("#head-wallet").hidden = !signedIn;
-  if (chosenSeed) text.textContent = "Shared station · practice run";
-  else if (signedIn && session.feeDue) {
-    text.textContent = "Timed out · 5 tokens to re-enter";
-    if (game?.mode === "briefing") overlayAction.textContent = "Re-enter · 5 tokens";
-  } else if (signedIn) text.textContent = `${session.streak} / 5 consecutive clears`;
-  else if (practiceWins % 5) text.textContent = `Practice streak · ${practiceWins % 5} / 5 clears`;
-  else text.textContent = "Free to play · 5 tokens per 5 consecutive clears";
+  if (chosenSeed) text.textContent = localized("Shared station · practice run");
+  else if (signedIn) {
+    const daily = localized("Daily rewards: {earned} / 20 tokens", { earned: session.dailyEarned ?? 0 });
+    if (session.feeDue) {
+      text.textContent = `${localized("Timed out · 5 tokens to re-enter")} · ${daily}`;
+      if (game?.mode === "briefing") overlayAction.textContent = localized("Re-enter · 5 tokens");
+    } else text.textContent = `${daily} · ${localized("Streak: {streak} / 5 consecutive clears", { streak: session.streak })}`;
+  } else if (practiceWins % 5) text.textContent = localized("Practice streak · {streak} / 5 clears", { streak: practiceWins % 5 });
+  else text.textContent = localized("Free to play · 5 tokens per 5 consecutive clears · max 20 tokens per UTC+3 day");
 }
 
 async function refreshMember() {
@@ -97,11 +102,13 @@ async function settleRound(current, runTrace) {
   $("#result-credit").textContent = "Checking round and wallet…";
   try {
     const result = await api("round/finish", { id: current.roundId, trace: runTrace });
-    if (session) { session.streak = result.streak; session.feeDue = false; }
+    if (session) { session.streak = result.streak; session.dailyEarned = result.dailyEarned ?? session.dailyEarned; session.feeDue = false; }
     showMember();
     if (game !== current) return;
-    $("#result-credit").textContent = result.awarded ? "+5 Balagan tokens · five rounds cleared"
-      : result.won ? `${result.streak} / 5 consecutive clears` : "Streak reset · 0 / 5 consecutive clears";
+    $("#result-credit").textContent = result.awarded ? localized("+5 Balagan tokens · five rounds cleared")
+      : result.capped ? localized("Daily limit reached · clears still count")
+        : result.won ? localized("Streak: {streak} / 5 consecutive clears", { streak: result.streak })
+          : localized("Streak reset · 0 / 5 consecutive clears");
   } catch (error) {
     if (game !== current) return;
     if (session && error.feeDue) { session.streak = 0; session.feeDue = true; showMember(); }

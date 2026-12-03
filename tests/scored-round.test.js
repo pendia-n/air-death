@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { INPUT, MAX_RUN_TICKS, newSimulation, nearestInteraction, replayRound, stepSimulation, cloudDrain, RULES_VERSION } from "../public/js/simulation.js";
-import { AirStreak } from "../src/worker/streak.js";
+import { AirStreak, rewardDayAt } from "../src/worker/streak.js";
 
 function nextCell(world, x, y, goalX, goalY) {
   const start = Math.floor(x) + Math.floor(y) * world.width;
@@ -58,6 +58,11 @@ function clear(seed, difficulty = 1) {
   return trace;
 }
 
+test("Air Death reward day rolls at 00:05 UTC+3",()=>{
+  assert.equal(rewardDayAt(Date.parse("2026-12-03T21:04:59Z")),"2026-12-03");
+  assert.equal(rewardDayAt(Date.parse("2026-12-03T21:05:00Z")),"2026-12-04");
+});
+
 test("station clear replays from movement and interaction, and its clouds drain progressively", () => {
   const game = newSimulation("air-death-test");
   assert.equal(game.clouds.length, 12);
@@ -88,7 +93,7 @@ test("the fifth clear credits its exact round once and a lost round resets the c
       assert.equal(award.userId, "player");
       assert.equal(award.milestone, 1);
       uniqueAwards.add(award.runId);
-      return Response.json({ balance: 5 });
+      return Response.json({ balance: 5, amount: 5, dailyEarned: uniqueAwards.size * 5 });
     } },
   });
   const send = (path, body) => actor.fetch(new Request("https://game.test" + path, {
@@ -108,6 +113,7 @@ test("the fifth clear credits its exact round once and a lost round resets the c
     if (index === 5) assert.equal((await (await send("/finish", { id, trace: inputs })).json()).awarded, true);
   }
   assert.deepEqual([...uniqueAwards], ["clear-5"]);
+  assert.equal((await (await send("/status")).json()).dailyLimit,20);
   await prime("expired-oxygen");
   const failed = await (await send("/finish", { id: "expired-oxygen", trace: [[12_000, 0, 0]] })).json();
   assert.equal(failed.won, false);
@@ -171,7 +177,7 @@ test("idle or lingering after a win expires the streak and charges only a confir
       }}
     });
     const send=(path,body)=>actor.fetch(new Request("https://game.test"+path,{method:body?"POST":"GET",headers:{"X-Air-Player":"player"},body:body&&JSON.stringify(body)}));
-    assert.deepEqual(await (await send("/status")).json(),{streak:0,feeDue:true});
+    assert.deepEqual(await (await send("/status")).json(),{streak:0,feeDue:true,dailyEarned:0,dailyLimit:20});
     const input={clientId:crypto.randomUUID(),rules:RULES_VERSION};
     assert.equal((await send("/start",input)).status,402);
     assert.equal(charges.length,0);
@@ -181,4 +187,18 @@ test("idle or lingering after a win expires the streak and charges only a confir
     assert.deepEqual(await (await send("/start",{...input,confirmFee:true})).json(),accepted);
     assert.equal(charges.length,1);
   }
+});
+
+test("Air Death stops new milestone payouts at 20 tokens for the current UTC+3 day",async()=>{
+  const seed="air-death-test", inputs=clear(seed),store=new Map(),awards=[];
+  const day=rewardDayAt();
+  store.set("streak",{wins:19,active:{id:"last-five",seed,startedAt:Date.now()-900_000},result:null,rewardDay:day,dailyEarned:20});
+  const tx={async get(key){return structuredClone(store.get(key));},async put(key,value){store.set(key,structuredClone(value));}};
+  const actor=new AirStreak({blockConcurrencyWhile:callback=>callback(),storage:{...tx,transaction:async callback=>callback(tx)}},{
+    BALAGAN_WALLET:{fetch:async()=>{awards.push(true);return Response.json({amount:5,dailyEarned:20});}}
+  });
+  const response=await actor.fetch(new Request("https://game.test/finish",{method:"POST",headers:{"X-Air-Player":"player"},body:JSON.stringify({id:"last-five",trace:inputs})}));
+  const result=await response.json();
+  assert.equal(result.capped,true);assert.equal(result.awarded,false);assert.equal(result.dailyEarned,20);
+  assert.deepEqual(awards,[]);
 });
